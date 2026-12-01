@@ -8,7 +8,7 @@ https://sonicpanel.zonaradio.net/8004/stream
 #EXTINF:-1 tvg-logo="https://emisoras.ec/og/station/27469?v=01433cb1625a" group-title="Radios Ecuador" radio="true",Ecuador Radio HD
 https://c21.radioboss.fm/stream/114
 #EXTINF:-1 tvg-logo="https://emisoras.ec/og/station/27248?v=a2a4af11a1f7" group-title="Radios Ecuador" radio="true",Exa FM Ecuador
-https://26453.live.streamtheworld.com:443/ECUADOR_SC
+https://24443.live.streamtheworld.com:443/ECUADOR_SC
 #EXTINF:-1 tvg-logo="https://emisoras.ec/og/station/27271?v=791854d3950c" group-title="Radios Ecuador" radio="true",Fabu 105.7
 https://ddycmnicl95kp.cloudfront.net/live/4dbbgljq5vjv/master.m3u8
 #EXTINF:-1 tvg-logo="https://emisoras.ec/og/station/27245?v=8d2654cfb6c6" group-title="Radios Ecuador" radio="true",HCJB
@@ -66,7 +66,7 @@ https://radiocristal.makrodigital.com/stream/radiocristal
 #EXTINF:-1 tvg-logo="https://emisoras.ec/og/station/27232?v=41946c04f798" group-title="Radios Ecuador" radio="true",Radio Diblu
 https://streamingecuador.net:9002/stream
 #EXTINF:-1 tvg-logo="https://emisoras.ec/og/station/27220?v=9a767e6349a1" group-title="Radios Ecuador" radio="true",Radio Disney Ecuador
-https://26573.live.streamtheworld.com:443/DISNEY_ECU_GY_SC
+https://24443.live.streamtheworld.com:443/DISNEY_ECU_GY_SC
 #EXTINF:-1 tvg-logo="https://emisoras.ec/og/station/27294?v=63c92bbbcddf" group-title="Radios Ecuador" radio="true",Radio Eres
 https://sv70.ecuaradiotv.net:8000/eres933
 #EXTINF:-1 tvg-logo="https://emisoras.ec/og/station/27282?v=e993200e91c6" group-title="Radios Ecuador" radio="true",Radio Galaxia
@@ -115,7 +115,7 @@ https://streamingecuador.com/stream/radioturbogye
 https://streamingecuador.net:8078/radiorumbanetwork
 #EXTINF:-1 tvg-logo="https://emisoras.ec/og/station/27331?v=28156a028532" group-title="Radios Ecuador" radio="true",Rumba 88.9 FM
 https://radio.kapchosting.com/8100/stream
-#EXTINF:-1 tvg-logo="https://emisoras.ec/og/card/l-44b6ab7c8d83da43?v=83fe3fd2d8b5" group-title="Radios Ecuador" radio="true",Todas las radios ecuatorianas
+#EXTINF:-1 tvg-logo="https://emisoras.ec/og/card/l-44b6ab7c8d83da43?v=f7ad337cdcc3" group-title="Radios Ecuador" radio="true",Todas las radios ecuatorianas
 https://streamingecuador.net:8035/stream
 #EXTINF:-1 tvg-logo="https://emisoras.ec/og/station/27537?v=849b63e778c0" group-title="Radios Ecuador" radio="true",Urbana FM
 https://urbanafm.makrodigital.com/stream/urbanafm
