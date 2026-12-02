@@ -2,36 +2,36 @@ name: Actualizar Lista de Radios Ecuador
 
 on:
   schedule:
-    # Se ejecuta todos los días a las 08:23 UTC (03:23 AM hora de Ecuador)
-    - cron: '23 8 * * *'
-  workflow_dispatch: # Permite ejecutarlo manualmente desde la pestaña "Actions" de GitHub
+    # Se ejecuta todos los días a las 00:23 UTC (19:23 PM hora de Ecuador)
+    - cron: '23 0 * * *'
+  workflow_dispatch:
 
 permissions:
-  contents: write # Necesario para que el bot pueda hacer commit del .m3u actualizado
+  contents: write
 
 jobs:
-  build:
+  update-radios:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Clonar repositorio
+      - name: Checkout repository
         uses: actions/checkout@v5
 
-      - name: Configurar Python
+      - name: Set up Python
         uses: actions/setup-python@v6
         with:
-          python-version: '3.12'
+          python-version: '3.13'
           cache: 'pip'
 
-      - name: Instalar dependencias
+      - name: Install dependencies
         run: pip install -r requirements.txt
 
-      - name: Ejecutar scraper de radios
+      - name: Run radio scraper
         run: python main.py
 
-      - name: Guardar cambios en el repositorio
+      - name: Commit and push changes
         run: |
-          git config --local user.email "github-actions[bot]@users.noreply.github.com"
-          git config --local user.name "github-actions[bot]"
+          git config --global user.name 'GitHub Action'
+          git config --global user.email 'action@github.com'
           git add radios_ecuador.m3u
           git diff --quiet && git diff --staged --quiet || (git commit -m "chore: actualizar lista de radios [skip ci]" && git push)
