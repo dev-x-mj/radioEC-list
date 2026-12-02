@@ -2,8 +2,8 @@ name: Actualizar Lista de Radios Ecuador
 
 on:
   schedule:
-    # Se ejecuta todos los días a las 08:00 UTC (03:00 AM hora de Ecuador)
-    - cron: '0 8 * * *'
+    # Se ejecuta todos los días a las 08:23 UTC (03:23 AM hora de Ecuador)
+    - cron: '23 8 * * *'
   workflow_dispatch: # Permite ejecutarlo manualmente desde la pestaña "Actions" de GitHub
 
 permissions:
@@ -15,10 +15,10 @@ jobs:
 
     steps:
       - name: Clonar repositorio
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Configurar Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: '3.12'
           cache: 'pip'
