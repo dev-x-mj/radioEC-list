@@ -6,40 +6,16 @@ from bs4 import BeautifulSoup
 
 BASE_URL = "https://emisoras.ec"
 USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+
 HEADERS = {
     "User-Agent": USER_AGENT,
     "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
 }
 
-STREAMS_MANUALES = {
-   # "alfa radio": "https://d2i2w89786qpc0.cloudfront.net/0/index.m3u8",
-}
-
 PROVINCIAS_RUTAS = {
-    "Tungurahua": ["/tungurahua", "/ambato", "/banos", "/pelileo"],
-    "Pichincha": ["/pichincha", "/quito", "/cayambe", "/sangolqui"],
+    "Tungurahua": ["/tungurahua", "/ambato", "/banos", "/pelileo", "/quero"],
     "Guayas": ["/guayas", "/guayaquil", "/milagro", "/daule"],
-    "Azuay": ["/azuay", "/cuenca", "/gualaceo"],
-    "Loja": ["/loja", "/catamayo"],
-    "Chimborazo": ["/chimborazo", "/riobamba"],
-    "Manabí": ["/manabi", "/manta", "/portoviejo", "/chone"],
-    "Imbabura": ["/imbabura", "/ibarra", "/otavalo"],
-    "Cañar": ["/canar", "/azogues"],
-    "El Oro": ["/el-oro", "/machala", "/pasaje", "/santa-rosa"],
-    "Los Ríos": ["/los-rios", "/quevedo", "/babahoyo"],
-    "Santo Domingo de los Tsáchilas": ["/santo-domingo-de-los-tsachilas", "/santo-domingo"],
-    "Esmeraldas": ["/esmeraldas"],
-    "Carchi": ["/carchi", "/tulcan"],
-    "Pastaza": ["/pastaza", "/puyo"],
-    "Cotopaxi": ["/cotopaxi", "/latacunga"],
-    "Zamora-Chinchipe": ["/zamora-chinchipe", "/zamora"],
-    "Bolívar": ["/bolivar", "/guaranda"],
-    "Morona Santiago": ["/morona-santiago", "/macas"],
-    "Santa Elena": ["/santa-elena", "/salinas", "/la-libertad"],
-    "Sucumbíos": ["/sucumbios", "/nueva-loja"],
-    "Napo": ["/napo", "/tena"],
-    "Orellana": ["/orellana", "/coca"],
-    "Galápagos": ["/galapagos", "/puerto-ayora", "/san-cristobal"],
+    "Pichincha": ["/pichincha", "/quito", "/cayambe", "/sangolqui"],
 }
 
 RUTAS_IGNORADAS = {
@@ -61,6 +37,7 @@ RUTAS_IGNORADAS = {
     "/zamora", "/tena", "/coca", "/puerto-ayora", "/san-cristobal"
 }
 
+# Expresión regular exacta de main_2.py
 STREAM_REGEX = re.compile(
     r'https?://[^\s"\'<>\\]+?(?:'
     r':\d{4,5}(?:/[^\s"\'<>\\]*)?|'
@@ -73,38 +50,48 @@ STREAM_REGEX = re.compile(
 
 EXCLUDED_DOMAINS = (
     "google", "facebook", "twitter", "instagram", "youtube",
-    "apple.com", "play.google", "w3.org", "schema.org", ".js", ".css",
-    ".png", ".jpg", ".svg", ".webp"
+    "apple.com", "play.google", "w3.org", "schema.org", ".js", ".css", ".png", ".jpg", ".svg", ".webp"
 )
 
 
-def obtener_enlaces_por_provincia():
-    """Recolecta URLs de emisoras sin destruir etiquetas del DOM."""
+def obtener_enlaces_emisoras():
+    """Recorre todas las páginas (?page=1, 2, 3...) de Tungurahua, Guayas y Pichincha."""
     mapa_emisoras = {}
 
     for provincia, rutas in PROVINCIAS_RUTAS.items():
         for ruta in rutas:
-            url = f"{BASE_URL}{ruta}"
-            try:
-                resp = requests.get(url, headers=HEADERS, timeout=15)
-                if resp.status_code != 200:
-                    continue
-                soup = BeautifulSoup(resp.text, "html.parser")
-                for a in soup.find_all("a", href=True):
-                    href = a["href"].split("#")[0].split("?")[0].rstrip("/")
-                    if href.startswith("/") and len(href.strip("/").split("/")) == 1:
-                        if href.lower() not in RUTAS_IGNORADAS:
-                            full_url = BASE_URL + href
-                            if full_url not in mapa_emisoras:
-                                mapa_emisoras[full_url] = provincia
-            except Exception as e:
-                print(f"[AVISO] No se pudo leer {url}: {e}")
-            time.sleep(0.15)
+            for page in range(1, 15):
+                url = f"{BASE_URL}{ruta}" if page == 1 else f"{BASE_URL}{ruta}?page={page}"
+                try:
+                    resp = requests.get(url, headers=HEADERS, timeout=15)
+                    if resp.status_code != 200:
+                        break
+
+                    soup = BeautifulSoup(resp.text, "html.parser")
+                    nuevas_en_pagina = 0
+
+                    for a in soup.find_all("a", href=True):
+                        href = a["href"].split("#")[0].split("?")[0].rstrip("/")
+                        if href.startswith("/") and len(href.strip("/").split("/")) == 1:
+                            if href.lower() not in RUTAS_IGNORADAS:
+                                full_url = BASE_URL + href
+                                if full_url not in mapa_emisoras:
+                                    mapa_emisoras[full_url] = provincia
+                                    nuevas_en_pagina += 1
+
+                    if nuevas_en_pagina == 0:
+                        break
+
+                    time.sleep(0.15)
+                except Exception as e:
+                    print(f"[AVISO] No se pudo leer el índice {url}: {e}")
+                    break
 
     return mapa_emisoras
 
 
 def verificar_stream(url):
+    """Verificación exacta de main_2.py: valida SSL y flujo real de audio/playlist."""
     try:
         with requests.get(url, headers=HEADERS, stream=True, timeout=6, allow_redirects=True) as r:
             if r.status_code in (200, 206):
@@ -118,32 +105,6 @@ def verificar_stream(url):
     return None
 
 
-def extraer_candidatos_ordenados(soup, raw_html):
-    candidatos = []
-
-    for el in soup.find_all(attrs={"data-stream": True}):
-        candidatos.append(el["data-stream"])
-    for el in soup.find_all(attrs={"data-url": True}):
-        candidatos.append(el["data-url"])
-    for tag in soup.find_all(["audio", "source"]):
-        if tag.get("src"):
-            candidatos.append(tag["src"])
-
-    candidatos.extend(STREAM_REGEX.findall(raw_html))
-
-    vistos = set()
-    urls_limpias = []
-    for c in candidatos:
-        c_clean = c.strip().rstrip(".,;)")
-        if c_clean.startswith("http") and c_clean not in vistos:
-            if not any(ex in c_clean.lower() for ex in EXCLUDED_DOMAINS):
-                vistos.add(c_clean)
-                urls_limpias.append(c_clean)
-
-    urls_limpias.sort(key=lambda u: "master.m3u8" in u.lower())
-    return urls_limpias
-
-
 def procesar_emisora(url_pagina, provincia):
     try:
         r = requests.get(url_pagina, headers=HEADERS, timeout=12)
@@ -154,22 +115,21 @@ def procesar_emisora(url_pagina, provincia):
 
         h1 = soup.find("h1")
         titulo = h1.get_text(strip=True) if h1 else url_pagina.split("/")[-1].replace("-", " ").title()
-        titulo_lower = titulo.lower()
 
         og_img = soup.find("meta", property="og:image")
         logo = og_img["content"] if og_img and og_img.get("content") else ""
 
-        for clave, url_manual in STREAMS_MANUALES.items():
-            if clave in titulo_lower:
-                if verificar_stream(url_manual):
-                    return {
-                        "titulo": titulo,
-                        "logo": logo,
-                        "stream": url_manual,
-                        "provincia": provincia
-                    }
+        # Buscar en r.text manteniendo estrictamente el orden original de main_2.py
+        candidatos = STREAM_REGEX.findall(r.text)
 
-        urls_limpias = extraer_candidatos_ordenados(soup, r.text)
+        vistos = set()
+        urls_limpias = []
+        for c in candidatos:
+            c_clean = c.rstrip(".,;)")
+            if c_clean not in vistos and not any(ex in c_clean.lower() for ex in EXCLUDED_DOMAINS):
+                vistos.add(c_clean)
+                urls_limpias.append(c_clean)
+
         for stream_url in urls_limpias:
             url_activa = verificar_stream(stream_url)
             if url_activa:
@@ -186,15 +146,15 @@ def procesar_emisora(url_pagina, provincia):
 
 def main():
     inicio = time.time()
-    print("1. Recolectando enlaces de emisoras por provincia...")
-    mapa_emisoras = obtener_enlaces_por_provincia()
-    print(f"   Se encontraron {len(mapa_emisoras)} emisoras únicas en las 24 provincias.")
+    print("1. Recolectando enlaces de Tungurahua, Guayas y Pichincha...")
+    mapa_emisoras = obtener_enlaces_emisoras()
+    print(f"   Se encontraron {len(mapa_emisoras)} páginas únicas para analizar.")
 
     print("2. Extrayendo y verificando streams en paralelo...")
     resultados = []
-    streams_vistos = {}  # stream_url -> "Nombre (Provincia)"
+    streams_vistos = {}
 
-    with ThreadPoolExecutor(max_workers=8) as executor:
+    with ThreadPoolExecutor(max_workers=10) as executor:
         futuros = {
             executor.submit(procesar_emisora, url, provincia): url
             for url, provincia in mapa_emisoras.items()
@@ -231,7 +191,7 @@ def main():
             f.write(f'{item["stream"]}\n')
 
     duracion = round(time.time() - inicio, 2)
-    print(f"\n¡Listo! {len(resultados)} radios guardadas ({total_duplicados} marcadas como posibles duplicados) en '{archivo_salida}' en {duracion}s.")
+    print(f"\n¡Listo! {len(resultados)} radios activas guardadas ({total_duplicados} marcadas como posibles duplicados) en '{archivo_salida}' en {duracion}s.")
 
 
 if __name__ == "__main__":
