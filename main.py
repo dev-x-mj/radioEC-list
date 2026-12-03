@@ -1,136 +1,210 @@
+import html
 import re
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import requests
+from requests.adapters import HTTPAdapter
 from bs4 import BeautifulSoup
+import urllib3
+
+urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
 BASE_URL = "https://emisoras.ec"
 USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
 
 HEADERS = {
     "User-Agent": USER_AGENT,
-    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    "Referer": f"{BASE_URL}/",
+    "Accept": "*/*",
 }
 
-PROVINCIAS_RUTAS = {
-    "Tungurahua": ["/tungurahua", "/ambato", "/banos", "/pelileo", "/quero"],
-    "Guayas": ["/guayas", "/guayaquil", "/milagro", "/daule"],
-    "Pichincha": ["/pichincha", "/quito", "/cayambe", "/sangolqui"],
+PROVINCIAS_OBJETIVO = ["Tungurahua", "Guayas", "Pichincha"]
+
+CLAVES_PROVINCIA = {
+    "Tungurahua": ("tungurahua", "ambato", "baños", "banos", "pelileo", "píllaro", "pillaro", "quero", "cevallos", "mocha", "patate", "tisaleo", "unamuncho"),
+    "Guayas": ("guayas", "guayaquil", "milagro", "daule", "durán", "duran", "samborondón", "samborondon", "playas", "balzar", "el empalme", "naranjal", "naranjito", "yaguachi"),
+    "Pichincha": ("pichincha", "quito", "cayambe", "sangolquí", "sangolqui", "rumiñahui", "ruminahui", "mejía", "mejia", "machachi", "pedro moncayo", "tabacundo", "puerto quito", "san miguel de los bancos"),
 }
 
-RUTAS_IGNORADAS = {
-    "/", "/emisoras-de-radio", "/podcasts", "/las-mas-sonadas", "/canciones",
-    "/favoritos", "/contacto", "/widgets", "/privacidad", "/terminos",
-    "/quienes-somos", "/agregar-emisora",
-    "/azuay", "/pichincha", "/guayas", "/loja", "/chimborazo", "/manabi",
-    "/tungurahua", "/imbabura", "/canar", "/el-oro", "/los-rios",
-    "/santo-domingo-de-los-tsachilas", "/esmeraldas", "/carchi", "/pastaza",
-    "/cotopaxi", "/zamora-chinchipe", "/bolivar", "/morona-santiago",
-    "/santa-elena", "/sucumbios", "/napo", "/orellana", "/galapagos",
-    "/ambato", "/banos", "/pelileo", "/quero", "/unamuncho", "/quito",
-    "/guayaquil", "/cuenca", "/gualaceo", "/riobamba", "/latacunga",
-    "/machala", "/ibarra", "/otavalo", "/manta", "/portoviejo", "/tulcan",
-    "/guaranda", "/azogues", "/quevedo", "/babahoyo", "/santo-domingo",
-    "/puyo", "/macas", "/nueva-loja", "/milagro", "/daule", "/salinas",
-    "/la-libertad", "/cayambe", "/sangolqui", "/rumiahui", "/chone",
-    "/jipijapa", "/pasaje", "/santa-rosa", "/huaquillas", "/catamayo",
-    "/zamora", "/tena", "/coca", "/puerto-ayora", "/san-cristobal"
-}
+# Claves exactas donde Next.js guarda el enlace de audio de la emisora en emisoras.ec
+JSON_STREAM_KEY_REGEX = re.compile(
+    r'"(?:streamUrl|stream_url|audioUrl|audio_url|stream)"\s*:\s*"(https?://[^"]+)"',
+    re.IGNORECASE
+)
 
-# Expresión regular exacta de main_2.py
-STREAM_REGEX = re.compile(
+# Regex de respaldo ampliado (incluye listen.mixlr.com, puertos, extensiones y rutas de streaming)
+FALLBACK_STREAM_REGEX = re.compile(
     r'https?://[^\s"\'<>\\]+?(?:'
-    r':\d{4,5}(?:/[^\s"\'<>\\]*)?|'
-    r'\.(?:mp3|aac|m3u8|pls|ogg)(?:\?[^\s"\'<>\\]*)?|'
-    r'/(?:stream|live|radio|listen)[^\s"\'<>\\]*|'
-    r'zeno\.fm/[^\s"\'<>\\]+'
+    r':\d{2,5}(?:/[^\s"\'<>\\]*)?|'
+    r'\.(?:mp3|aac|m3u8|pls|ogg|opus)(?:\?[^\s"\'<>\\]*)?|'
+    r'/(?:stream|live|radio|listen|proxy|icecast|shoutcast)[^\s"\'<>\\]*|'
+    r'(?:zeno\.fm|listen\.mixlr\.com|mixlr\.com|laut\.fm|radioking\.com|caster\.fm)/[^\s"\'<>\\]+'
     r')',
     re.IGNORECASE
 )
 
 EXCLUDED_DOMAINS = (
-    "google", "facebook", "twitter", "instagram", "youtube",
-    "apple.com", "play.google", "w3.org", "schema.org", ".js", ".css", ".png", ".jpg", ".svg", ".webp"
+    "emisoras.ec", "google", "facebook", "twitter", "instagram", "youtube",
+    "apple.com", "play.google", "w3.org", "schema.org", ".js", ".css",
+    ".png", ".jpg", ".svg", ".webp"
 )
 
+# Sesión HTTP reutilizable para acelerar las consultas a emisoras.ec
+session = requests.Session()
+session.headers.update(HEADERS)
+adapter = HTTPAdapter(pool_connections=25, pool_maxsize=25)
+session.mount("https://", adapter)
+session.mount("http://", adapter)
 
-def obtener_enlaces_emisoras():
-    """Recorre todas las páginas (?page=1, 2, 3...) de Tungurahua, Guayas y Pichincha."""
-    mapa_emisoras = {}
 
-    for provincia, rutas in PROVINCIAS_RUTAS.items():
-        for ruta in rutas:
-            for page in range(1, 15):
-                url = f"{BASE_URL}{ruta}" if page == 1 else f"{BASE_URL}{ruta}?page={page}"
-                try:
-                    resp = requests.get(url, headers=HEADERS, timeout=15)
-                    if resp.status_code != 200:
-                        break
+def obtener_todas_las_emisoras_sitemap():
+    """Obtiene todas las URLs de emisoras desde sitemap-stations-1.xml."""
+    urls_emisoras = []
+    vistos = set()
+    for idx in range(1, 5):
+        try:
+            resp = session.get(f"{BASE_URL}/sitemap-stations-{idx}.xml", timeout=15)
+            if resp.status_code != 200:
+                break
+            locs = re.findall(r'<loc>(https?://emisoras\.ec/[^<]+)</loc>', resp.text)
+            for loc in locs:
+                clean = loc.rstrip("/")
+                if clean not in vistos:
+                    vistos.add(clean)
+                    urls_emisoras.append(clean)
+        except Exception:
+            break
+    return urls_emisoras
 
-                    soup = BeautifulSoup(resp.text, "html.parser")
-                    nuevas_en_pagina = 0
 
-                    for a in soup.find_all("a", href=True):
-                        href = a["href"].split("#")[0].split("?")[0].rstrip("/")
-                        if href.startswith("/") and len(href.strip("/").split("/")) == 1:
-                            if href.lower() not in RUTAS_IGNORADAS:
-                                full_url = BASE_URL + href
-                                if full_url not in mapa_emisoras:
-                                    mapa_emisoras[full_url] = provincia
-                                    nuevas_en_pagina += 1
+def detectar_provincia(soup):
+    """Identifica si la emisora pertenece a Tungurahua, Guayas o Pichincha."""
+    zona_ubicacion = []
+    for a in soup.find_all("a", href=True):
+        href = a["href"].lower()
+        if any(p in href for p in ["/tungurahua", "/guayas", "/pichincha"]):
+            zona_ubicacion.append(href)
 
-                    if nuevas_en_pagina == 0:
-                        break
+    h1 = soup.find("h1")
+    if h1 and h1.parent:
+        zona_ubicacion.append(h1.parent.get_text(" ", strip=True).lower())
 
-                    time.sleep(0.15)
-                except Exception as e:
-                    print(f"[AVISO] No se pudo leer el índice {url}: {e}")
-                    break
+    meta_desc = soup.find("meta", attrs={"name": "description"})
+    if meta_desc and meta_desc.get("content"):
+        zona_ubicacion.append(meta_desc["content"].lower())
 
-    return mapa_emisoras
+    texto_eval = " ".join(zona_ubicacion)
+
+    for prov, claves in CLAVES_PROVINCIA.items():
+        if any(re.search(rf'\b{re.escape(c)}\b', texto_eval) for c in claves):
+            return prov
+    return None
 
 
 def verificar_stream(url):
-    """Verificación exacta de main_2.py: valida SSL y flujo real de audio/playlist."""
+    """Valida HTTP, HLS, Mixlr, SonicPanel SSL y Shoutcast ICY 200 OK."""
     try:
-        with requests.get(url, headers=HEADERS, stream=True, timeout=6, allow_redirects=True) as r:
+        with requests.get(url, headers=HEADERS, stream=True, timeout=6, allow_redirects=True, verify=False) as r:
             if r.status_code in (200, 206):
                 content_type = r.headers.get("Content-Type", "").lower()
-                if any(t in content_type for t in ["audio", "mpegurl", "octet-stream", "ogg", "aac", "mp3"]):
-                    chunk = next(r.iter_content(chunk_size=64), None)
+                if not content_type or any(t in content_type for t in ["audio", "mpegurl", "octet-stream", "ogg", "aac", "mp3", "text/plain"]):
+                    chunk = next(r.iter_content(chunk_size=128), None)
                     if chunk:
-                        return r.url
+                        # Conservar la URL original si la redirección apunta a un token temporal
+                        return url if "mixlr.com" in url.lower() else r.url
+    except requests.exceptions.ConnectionError as e:
+        if "icy 200 ok" in str(e).lower():
+            return url
     except Exception:
         pass
     return None
 
 
-def procesar_emisora(url_pagina, provincia):
+def extraer_streams_emisora(titulo, soup, raw_html):
+    """Extrae el stream propio de la emisora sin caer en el bloque global de populares."""
+    candidatos = []
+
+    # 1. Etiquetas HTML directas del reproductor
+    for el in soup.find_all(attrs={"data-stream": True}):
+        candidatos.append(el["data-stream"])
+    for el in soup.find_all(attrs={"data-url": True}):
+        candidatos.append(el["data-url"])
+    for tag in soup.find_all(["audio", "source"]):
+        if tag.get("src"):
+            candidatos.append(tag["src"])
+
+    # 2. Desescapar JSON de Next.js (\" -> " y \/ -> /)
+    texto_limpio = (
+        html.unescape(raw_html)
+        .replace('\\"', '"')
+        .replace(r"\/", "/")
+        .replace("\\u002F", "/")
+    )
+
+    # Cortar antes de los arreglos globales de otras radios en el pie de página
+    for marcador in ['"popularStations"', '"similarStations"', '"relatedStations"', '"topStations"']:
+        idx = texto_limpio.find(marcador)
+        if idx != -1:
+            texto_limpio = texto_limpio[:idx]
+
+    # 3. Buscar primero por clave JSON explícita ("streamUrl": "...")
+    candidatos.extend(JSON_STREAM_KEY_REGEX.findall(texto_limpio))
+
+    # 4. Respaldo con regex ampliado (incluye listen.mixlr.com)
+    candidatos.extend(FALLBACK_STREAM_REGEX.findall(texto_limpio))
+
+    vistos = set()
+    urls_limpias = []
+    es_la_otra = "otra" in titulo.lower()
+
+    for c in candidatos:
+        c_clean = c.strip().rstrip(".,;)")
+        if not c_clean.startswith("http") or c_clean in vistos:
+            continue
+        if any(ex in c_clean.lower() for ex in EXCLUDED_DOMAINS):
+            continue
+        # Bloquear cualquier puerto de laotrafm.makrodigital.com (:9580, :9590, etc.) en otras radios
+        if "laotrafm.makrodigital.com" in c_clean.lower() and not es_la_otra:
+            continue
+
+        vistos.add(c_clean)
+        urls_limpias.append(c_clean)
+
+    return urls_limpias
+
+
+def procesar_emisora(url_pagina):
     try:
-        r = requests.get(url_pagina, headers=HEADERS, timeout=12)
+        r = session.get(url_pagina, timeout=10)
         if r.status_code != 200:
             return None
 
         soup = BeautifulSoup(r.text, "html.parser")
 
+        provincia = detectar_provincia(soup)
+        if not provincia:
+            return None
+
+        slug = url_pagina.rstrip("/").split("/")[-1]
         h1 = soup.find("h1")
-        titulo = h1.get_text(strip=True) if h1 else url_pagina.split("/")[-1].replace("-", " ").title()
+        titulo = h1.get_text(strip=True) if h1 else slug.replace("-", " ").title()
 
         og_img = soup.find("meta", property="og:image")
         logo = og_img["content"] if og_img and og_img.get("content") else ""
 
-        # Buscar en r.text manteniendo estrictamente el orden original de main_2.py
-        candidatos = STREAM_REGEX.findall(r.text)
+        # Caso especial Alfa Radio: sub-playlist directa compatible con Tubplayer
+        if "alfa" in titulo.lower() and "radio" in titulo.lower():
+            stream_alfa = "https://d2i2w89786qpc0.cloudfront.net/0/index.m3u8"
+            if verificar_stream(stream_alfa):
+                return {
+                    "titulo": titulo,
+                    "logo": logo,
+                    "stream": stream_alfa,
+                    "provincia": provincia
+                }
 
-        vistos = set()
-        urls_limpias = []
-        for c in candidatos:
-            c_clean = c.rstrip(".,;)")
-            if c_clean not in vistos and not any(ex in c_clean.lower() for ex in EXCLUDED_DOMAINS):
-                vistos.add(c_clean)
-                urls_limpias.append(c_clean)
-
-        for stream_url in urls_limpias:
+        urls_limpias = extraer_streams_emisora(titulo, soup, r.text)
+        for stream_url in urls_limpias[:2]:
             url_activa = verificar_stream(stream_url)
             if url_activa:
                 return {
@@ -146,19 +220,15 @@ def procesar_emisora(url_pagina, provincia):
 
 def main():
     inicio = time.time()
-    print("1. Recolectando enlaces de Tungurahua, Guayas y Pichincha...")
-    mapa_emisoras = obtener_enlaces_emisoras()
-    print(f"   Se encontraron {len(mapa_emisoras)} páginas únicas para analizar.")
+    print("1. Descargando catálogo completo desde sitemap-stations-1.xml...")
+    todas_urls = obtener_todas_las_emisoras_sitemap()
+    print(f"   Se encontraron {len(todas_urls)} emisoras en Ecuador. Filtrando Tungurahua, Guayas y Pichincha...")
 
-    print("2. Extrayendo y verificando streams en paralelo...")
     resultados = []
     streams_vistos = {}
 
-    with ThreadPoolExecutor(max_workers=10) as executor:
-        futuros = {
-            executor.submit(procesar_emisora, url, provincia): url
-            for url, provincia in mapa_emisoras.items()
-        }
+    with ThreadPoolExecutor(max_workers=20) as executor:
+        futuros = {executor.submit(procesar_emisora, url): url for url in todas_urls}
         for futuro in as_completed(futuros):
             data = futuro.result()
             if data:
@@ -171,9 +241,8 @@ def main():
                     print(f"   [OK] [{data['provincia']}] {data['titulo']} -> {url_stream}")
                 resultados.append(data)
 
-    orden_provincias = list(PROVINCIAS_RUTAS.keys())
     resultados.sort(key=lambda x: (
-        orden_provincias.index(x["provincia"]) if x["provincia"] in orden_provincias else 999,
+        PROVINCIAS_OBJETIVO.index(x["provincia"]),
         x["titulo"].lower()
     ))
 
@@ -196,3 +265,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+    
