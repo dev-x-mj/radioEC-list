@@ -11,7 +11,6 @@ HEADERS = {
     "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
 }
 
-# Mapeo de rutas de emisoras.ec a las Regiones que quieres ver en tu reproductor
 REGIONES_RUTAS = {
     "Tungurahua": ["/ambato"],
     "Pichincha": ["/quito"],
@@ -30,7 +29,6 @@ REGIONES_RUTAS = {
     "Nacionales / Destacadas": ["/"],
 }
 
-# Rutas del menú que NO son emisoras individuales
 RUTAS_IGNORADAS = {
     "/", "/podcasts", "/canciones", "/favoritos", "/contacto", "/widgets",
     "/privacidad", "/terminos", "/quienes-somos", "/agregar-emisora",
@@ -59,9 +57,7 @@ EXCLUDED_DOMAINS = (
 
 
 def obtener_enlaces_por_region():
-    """Recolecta URLs de emisoras asignando su región y evitando duplicados."""
-    mapa_emisoras = {}  # url_pagina -> region
-
+    mapa_emisoras = {}
     for region, rutas in REGIONES_RUTAS.items():
         for ruta in rutas:
             url = f"{BASE_URL}{ruta}"
@@ -70,8 +66,6 @@ def obtener_enlaces_por_region():
                 if resp.status_code != 200:
                     continue
                 soup = BeautifulSoup(resp.text, "html.parser")
-
-                # Evitar enlaces del footer o barras laterales globales si existen
                 for tag in soup.find_all(["footer", "nav"]):
                     tag.decompose()
 
@@ -80,17 +74,14 @@ def obtener_enlaces_por_region():
                     if href.startswith("/") and len(href.strip("/").split("/")) == 1:
                         if href.lower() not in RUTAS_IGNORADAS:
                             full_url = BASE_URL + href
-                            # Guardar la primera región específica encontrada
                             if full_url not in mapa_emisoras:
                                 mapa_emisoras[full_url] = region
             except Exception as e:
                 print(f"[AVISO] No se pudo leer {url}: {e}")
-
     return mapa_emisoras
 
 
 def verificar_stream(url):
-    """Comprueba rápidamente si el enlace responde y entrega datos de audio/playlist."""
     try:
         with requests.get(url, headers=HEADERS, stream=True, timeout=6, allow_redirects=True) as r:
             if r.status_code in (200, 206):
@@ -102,6 +93,36 @@ def verificar_stream(url):
     except Exception:
         pass
     return None
+
+
+def extraer_candidatos_ordenados(soup, raw_html):
+    """Extrae primero las URLs del reproductor principal y luego el resto en su orden real."""
+    candidatos = []
+
+    # 1. Buscar atributos explícitos del reproductor en el DOM
+    for el in soup.find_all(attrs={"data-stream": True}):
+        candidatos.append(el["data-stream"])
+    for el in soup.find_all(attrs={"data-url": True}):
+        candidatos.append(el["data-url"])
+    for tag in soup.find_all(["audio", "source"]):
+        if tag.get("src"):
+            candidatos.append(tag["src"])
+
+    # 2. Buscar en el HTML respetando estrictamente el orden de aparición (el player va primero)
+    candidatos.extend(STREAM_REGEX.findall(raw_html))
+
+    vistos = set()
+    urls_limpias = []
+    for c in candidatos:
+        c_clean = c.strip().rstrip(".,;)")
+        if c_clean.startswith("http") and c_clean not in vistos:
+            if not any(ex in c_clean.lower() for ex in EXCLUDED_DOMAINS):
+                vistos.add(c_clean)
+                urls_limpias.append(c_clean)
+
+    # Solo mover master.m3u8 después de index.m3u8 SIN ordenar alfabéticamente
+    urls_limpias.sort(key=lambda u: "master.m3u8" in u.lower())
+    return urls_limpias
 
 
 def procesar_emisora(url_pagina, region):
@@ -118,7 +139,7 @@ def procesar_emisora(url_pagina, region):
         og_img = soup.find("meta", property="og:image")
         logo = og_img["content"] if og_img and og_img.get("content") else ""
 
-        # Caso especial Alfa Radio: usar sub-playlist directa para mayor compatibilidad
+        # Caso especial Alfa Radio
         if "alfa" in titulo.lower() and "radio" in titulo.lower():
             stream_alfa = "https://d2i2w89786qpc0.cloudfront.net/0/index.m3u8"
             if verificar_stream(stream_alfa):
@@ -129,18 +150,7 @@ def procesar_emisora(url_pagina, region):
                     "region": region
                 }
 
-        candidatos = STREAM_REGEX.findall(r.text)
-
-        vistos = set()
-        urls_limpias = []
-        for c in candidatos:
-            c_clean = c.rstrip(".,;)")
-            if c_clean not in vistos and not any(ex in c_clean.lower() for ex in EXCLUDED_DOMAINS):
-                vistos.add(c_clean)
-                urls_limpias.append(c_clean)
-
-        # Priorizar index.m3u8 / streams directos sobre master.m3u8
-        urls_limpias.sort(key=lambda u: ("master.m3u8" in u.lower(), u))
+        urls_limpias = extraer_candidatos_ordenados(soup, r.text)
 
         for stream_url in urls_limpias:
             url_activa = verificar_stream(stream_url)
@@ -175,7 +185,6 @@ def main():
                 resultados.append(data)
                 print(f"   [OK] [{data['region']}] {data['titulo']} -> {data['stream']}")
 
-    # Ordenar por región (manteniendo el orden de REGIONES_RUTAS) y luego alfabéticamente por nombre
     orden_regiones = list(REGIONES_RUTAS.keys())
     resultados.sort(key=lambda x: (
         orden_regiones.index(x["region"]) if x["region"] in orden_regiones else 999,
