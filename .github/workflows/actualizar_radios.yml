@@ -3,7 +3,7 @@ name: Actualizar Lista de Radios Ecuador
 on:
   schedule:
     # Se ejecuta todos los días a las 08:17 UTC (03:17 AM hora de Ecuador)
-    - cron: '17 8 * * *'
+    - cron: '43 8 * * *'
   workflow_dispatch:
 
 permissions:
