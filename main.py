@@ -11,38 +11,54 @@ HEADERS = {
     "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
 }
 
-# Excepciones manuales (emisoras con HLS complejo o que solo tienen botón externo)
 STREAMS_MANUALES = {
-    "alfa radio": "https://d2i2w89786qpc0.cloudfront.net/0/index.m3u8",
-    # "galaxia": "https://URL_DIRECTA_SI_LA_AGREGAS",
+   # "alfa radio": "https://d2i2w89786qpc0.cloudfront.net/0/index.m3u8",
 }
 
-REGIONES_RUTAS = {
-    "Tungurahua": ["/ambato"],
-    "Pichincha": ["/quito"],
-    "Guayas": ["/guayaquil"],
-    "Azuay": ["/cuenca", "/gualaceo"],
-    "Chimborazo": ["/riobamba"],
-    "Cotopaxi y El Oro": ["/latacunga", "/machala"],
-    "Imbabura": ["/ibarra", "/otavalo"],
-    "Loja": ["/loja"],
-    "Manabí": ["/manta", "/portoviejo"],
-    "Carchi": ["/tulcan"],
-    "Esmeraldas y Galápagos": ["/esmeraldas"],
-    "Bolívar y Cañar": ["/guaranda", "/azogues"],
-    "Los Ríos": ["/quevedo", "/babahoyo"],
-    "Otras provincias": ["/santo-domingo", "/puyo", "/macas", "/nueva-loja", "/santa-elena"],
-    "Nacionales / Destacadas": ["/"],
+PROVINCIAS_RUTAS = {
+    "Tungurahua": ["/tungurahua", "/ambato", "/banos", "/pelileo"],
+    "Pichincha": ["/pichincha", "/quito", "/cayambe", "/sangolqui"],
+    "Guayas": ["/guayas", "/guayaquil", "/milagro", "/daule"],
+    "Azuay": ["/azuay", "/cuenca", "/gualaceo"],
+    "Loja": ["/loja", "/catamayo"],
+    "Chimborazo": ["/chimborazo", "/riobamba"],
+    "Manabí": ["/manabi", "/manta", "/portoviejo", "/chone"],
+    "Imbabura": ["/imbabura", "/ibarra", "/otavalo"],
+    "Cañar": ["/canar", "/azogues"],
+    "El Oro": ["/el-oro", "/machala", "/pasaje", "/santa-rosa"],
+    "Los Ríos": ["/los-rios", "/quevedo", "/babahoyo"],
+    "Santo Domingo de los Tsáchilas": ["/santo-domingo-de-los-tsachilas", "/santo-domingo"],
+    "Esmeraldas": ["/esmeraldas"],
+    "Carchi": ["/carchi", "/tulcan"],
+    "Pastaza": ["/pastaza", "/puyo"],
+    "Cotopaxi": ["/cotopaxi", "/latacunga"],
+    "Zamora-Chinchipe": ["/zamora-chinchipe", "/zamora"],
+    "Bolívar": ["/bolivar", "/guaranda"],
+    "Morona Santiago": ["/morona-santiago", "/macas"],
+    "Santa Elena": ["/santa-elena", "/salinas", "/la-libertad"],
+    "Sucumbíos": ["/sucumbios", "/nueva-loja"],
+    "Napo": ["/napo", "/tena"],
+    "Orellana": ["/orellana", "/coca"],
+    "Galápagos": ["/galapagos", "/puerto-ayora", "/san-cristobal"],
 }
 
 RUTAS_IGNORADAS = {
-    "/", "/podcasts", "/canciones", "/favoritos", "/contacto", "/widgets",
-    "/privacidad", "/terminos", "/quienes-somos", "/agregar-emisora",
-    "/ambato", "/quito", "/guayaquil", "/cuenca", "/gualaceo", "/riobamba",
-    "/latacunga", "/machala", "/ibarra", "/otavalo", "/loja", "/manta",
-    "/portoviejo", "/tulcan", "/esmeraldas", "/guaranda", "/azogues",
-    "/quevedo", "/babahoyo", "/santo-domingo", "/puyo", "/macas",
-    "/nueva-loja", "/santa-elena", "/milagro"
+    "/", "/emisoras-de-radio", "/podcasts", "/las-mas-sonadas", "/canciones",
+    "/favoritos", "/contacto", "/widgets", "/privacidad", "/terminos",
+    "/quienes-somos", "/agregar-emisora",
+    "/azuay", "/pichincha", "/guayas", "/loja", "/chimborazo", "/manabi",
+    "/tungurahua", "/imbabura", "/canar", "/el-oro", "/los-rios",
+    "/santo-domingo-de-los-tsachilas", "/esmeraldas", "/carchi", "/pastaza",
+    "/cotopaxi", "/zamora-chinchipe", "/bolivar", "/morona-santiago",
+    "/santa-elena", "/sucumbios", "/napo", "/orellana", "/galapagos",
+    "/ambato", "/banos", "/pelileo", "/quero", "/unamuncho", "/quito",
+    "/guayaquil", "/cuenca", "/gualaceo", "/riobamba", "/latacunga",
+    "/machala", "/ibarra", "/otavalo", "/manta", "/portoviejo", "/tulcan",
+    "/guaranda", "/azogues", "/quevedo", "/babahoyo", "/santo-domingo",
+    "/puyo", "/macas", "/nueva-loja", "/milagro", "/daule", "/salinas",
+    "/la-libertad", "/cayambe", "/sangolqui", "/rumiahui", "/chone",
+    "/jipijapa", "/pasaje", "/santa-rosa", "/huaquillas", "/catamayo",
+    "/zamora", "/tena", "/coca", "/puerto-ayora", "/san-cristobal"
 }
 
 STREAM_REGEX = re.compile(
@@ -62,9 +78,11 @@ EXCLUDED_DOMAINS = (
 )
 
 
-def obtener_enlaces_por_region():
+def obtener_enlaces_por_provincia():
+    """Recolecta URLs de emisoras sin destruir etiquetas del DOM."""
     mapa_emisoras = {}
-    for region, rutas in REGIONES_RUTAS.items():
+
+    for provincia, rutas in PROVINCIAS_RUTAS.items():
         for ruta in rutas:
             url = f"{BASE_URL}{ruta}"
             try:
@@ -72,18 +90,17 @@ def obtener_enlaces_por_region():
                 if resp.status_code != 200:
                     continue
                 soup = BeautifulSoup(resp.text, "html.parser")
-                for tag in soup.find_all(["footer", "nav"]):
-                    tag.decompose()
-
                 for a in soup.find_all("a", href=True):
                     href = a["href"].split("#")[0].split("?")[0].rstrip("/")
                     if href.startswith("/") and len(href.strip("/").split("/")) == 1:
                         if href.lower() not in RUTAS_IGNORADAS:
                             full_url = BASE_URL + href
                             if full_url not in mapa_emisoras:
-                                mapa_emisoras[full_url] = region
+                                mapa_emisoras[full_url] = provincia
             except Exception as e:
                 print(f"[AVISO] No se pudo leer {url}: {e}")
+            time.sleep(0.15)
+
     return mapa_emisoras
 
 
@@ -127,7 +144,7 @@ def extraer_candidatos_ordenados(soup, raw_html):
     return urls_limpias
 
 
-def procesar_emisora(url_pagina, region):
+def procesar_emisora(url_pagina, provincia):
     try:
         r = requests.get(url_pagina, headers=HEADERS, timeout=12)
         if r.status_code != 200:
@@ -142,7 +159,6 @@ def procesar_emisora(url_pagina, region):
         og_img = soup.find("meta", property="og:image")
         logo = og_img["content"] if og_img and og_img.get("content") else ""
 
-        # 1. Revisar si está en excepciones manuales
         for clave, url_manual in STREAMS_MANUALES.items():
             if clave in titulo_lower:
                 if verificar_stream(url_manual):
@@ -150,15 +166,9 @@ def procesar_emisora(url_pagina, region):
                         "titulo": titulo,
                         "logo": logo,
                         "stream": url_manual,
-                        "region": region
+                        "provincia": provincia
                     }
 
-        # 2. Ignorar emisoras que solo redirigen a su web externa ("Escuchar aquí")
-        texto_pagina = soup.get_text(" ", strip=True).lower()
-        if any(frase in texto_pagina for frase in ["escuchar aquí", "visitar web", "sitio web oficial"]):
-            return None
-
-        # 3. Extraer y validar stream propio
         urls_limpias = extraer_candidatos_ordenados(soup, r.text)
         for stream_url in urls_limpias:
             url_activa = verificar_stream(stream_url)
@@ -167,7 +177,7 @@ def procesar_emisora(url_pagina, region):
                     "titulo": titulo,
                     "logo": logo,
                     "stream": url_activa,
-                    "region": region
+                    "provincia": provincia
                 }
     except Exception:
         pass
@@ -176,47 +186,52 @@ def procesar_emisora(url_pagina, region):
 
 def main():
     inicio = time.time()
-    print("1. Recolectando enlaces de emisoras por región...")
-    mapa_emisoras = obtener_enlaces_por_region()
-    print(f"   Se encontraron {len(mapa_emisoras)} emisoras únicas distribuidas en regiones.")
+    print("1. Recolectando enlaces de emisoras por provincia...")
+    mapa_emisoras = obtener_enlaces_por_provincia()
+    print(f"   Se encontraron {len(mapa_emisoras)} emisoras únicas en las 24 provincias.")
 
     print("2. Extrayendo y verificando streams en paralelo...")
     resultados = []
-    streams_usados = set()
+    streams_vistos = {}  # stream_url -> "Nombre (Provincia)"
 
-    with ThreadPoolExecutor(max_workers=12) as executor:
+    with ThreadPoolExecutor(max_workers=8) as executor:
         futuros = {
-            executor.submit(procesar_emisora, url, region): url
-            for url, region in mapa_emisoras.items()
+            executor.submit(procesar_emisora, url, provincia): url
+            for url, provincia in mapa_emisoras.items()
         }
         for futuro in as_completed(futuros):
             data = futuro.result()
             if data:
-                # Evitar que un mismo stream de respaldo se asigne a múltiples radios
-                if data["stream"] in streams_usados:
-                    print(f"   [OMITIDA - STREAM DUPLICADO] {data['titulo']}")
-                    continue
-                streams_usados.add(data["stream"])
+                url_stream = data["stream"]
+                if url_stream in streams_vistos:
+                    data["duplicado_de"] = streams_vistos[url_stream]
+                    print(f"   [POSIBLE DUPLICADO] [{data['provincia']}] {data['titulo']} == {data['duplicado_de']} -> {url_stream}")
+                else:
+                    streams_vistos[url_stream] = f"{data['titulo']} ({data['provincia']})"
+                    print(f"   [OK] [{data['provincia']}] {data['titulo']} -> {url_stream}")
                 resultados.append(data)
-                print(f"   [OK] [{data['region']}] {data['titulo']} -> {data['stream']}")
 
-    orden_regiones = list(REGIONES_RUTAS.keys())
+    orden_provincias = list(PROVINCIAS_RUTAS.keys())
     resultados.sort(key=lambda x: (
-        orden_regiones.index(x["region"]) if x["region"] in orden_regiones else 999,
+        orden_provincias.index(x["provincia"]) if x["provincia"] in orden_provincias else 999,
         x["titulo"].lower()
     ))
 
     archivo_salida = "radios_ecuador.m3u"
+    total_duplicados = 0
     with open(archivo_salida, "w", encoding="utf-8") as f:
         f.write("#EXTM3U\n")
         for item in resultados:
-            f.write(f'#EXTINF:-1 tvg-logo="{item["logo"]}" group-title="{item["region"]}" radio="true",{item["titulo"]}\n')
+            if item.get("duplicado_de"):
+                total_duplicados += 1
+                f.write(f'# POSIBLE DUPLICADO (misma URL que: {item["duplicado_de"]})\n')
+            f.write(f'#EXTINF:-1 tvg-logo="{item["logo"]}" group-title="{item["provincia"]}" radio="true",{item["titulo"]}\n')
             f.write(f'#EXTVLCOPT:http-user-agent={USER_AGENT}\n')
             f.write(f'#EXTVLCOPT:http-referrer={BASE_URL}/\n')
             f.write(f'{item["stream"]}\n')
 
     duracion = round(time.time() - inicio, 2)
-    print(f"\n¡Listo! {len(resultados)} radios activas guardadas por región en '{archivo_salida}' en {duracion}s.")
+    print(f"\n¡Listo! {len(resultados)} radios guardadas ({total_duplicados} marcadas como posibles duplicados) en '{archivo_salida}' en {duracion}s.")
 
 
 if __name__ == "__main__":
