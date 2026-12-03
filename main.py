@@ -11,6 +11,12 @@ HEADERS = {
     "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
 }
 
+# Excepciones manuales (emisoras con HLS complejo o que solo tienen botón externo)
+STREAMS_MANUALES = {
+    "alfa radio": "https://d2i2w89786qpc0.cloudfront.net/0/index.m3u8",
+    # "galaxia": "https://URL_DIRECTA_SI_LA_AGREGAS",
+}
+
 REGIONES_RUTAS = {
     "Tungurahua": ["/ambato"],
     "Pichincha": ["/quito"],
@@ -96,10 +102,8 @@ def verificar_stream(url):
 
 
 def extraer_candidatos_ordenados(soup, raw_html):
-    """Extrae primero las URLs del reproductor principal y luego el resto en su orden real."""
     candidatos = []
 
-    # 1. Buscar atributos explícitos del reproductor en el DOM
     for el in soup.find_all(attrs={"data-stream": True}):
         candidatos.append(el["data-stream"])
     for el in soup.find_all(attrs={"data-url": True}):
@@ -108,7 +112,6 @@ def extraer_candidatos_ordenados(soup, raw_html):
         if tag.get("src"):
             candidatos.append(tag["src"])
 
-    # 2. Buscar en el HTML respetando estrictamente el orden de aparición (el player va primero)
     candidatos.extend(STREAM_REGEX.findall(raw_html))
 
     vistos = set()
@@ -120,7 +123,6 @@ def extraer_candidatos_ordenados(soup, raw_html):
                 vistos.add(c_clean)
                 urls_limpias.append(c_clean)
 
-    # Solo mover master.m3u8 después de index.m3u8 SIN ordenar alfabéticamente
     urls_limpias.sort(key=lambda u: "master.m3u8" in u.lower())
     return urls_limpias
 
@@ -135,23 +137,29 @@ def procesar_emisora(url_pagina, region):
 
         h1 = soup.find("h1")
         titulo = h1.get_text(strip=True) if h1 else url_pagina.split("/")[-1].replace("-", " ").title()
+        titulo_lower = titulo.lower()
 
         og_img = soup.find("meta", property="og:image")
         logo = og_img["content"] if og_img and og_img.get("content") else ""
 
-        # Caso especial Alfa Radio
-        if "alfa" in titulo.lower() and "radio" in titulo.lower():
-            stream_alfa = "https://d2i2w89786qpc0.cloudfront.net/0/index.m3u8"
-            if verificar_stream(stream_alfa):
-                return {
-                    "titulo": titulo,
-                    "logo": logo,
-                    "stream": stream_alfa,
-                    "region": region
-                }
+        # 1. Revisar si está en excepciones manuales
+        for clave, url_manual in STREAMS_MANUALES.items():
+            if clave in titulo_lower:
+                if verificar_stream(url_manual):
+                    return {
+                        "titulo": titulo,
+                        "logo": logo,
+                        "stream": url_manual,
+                        "region": region
+                    }
 
+        # 2. Ignorar emisoras que solo redirigen a su web externa ("Escuchar aquí")
+        texto_pagina = soup.get_text(" ", strip=True).lower()
+        if any(frase in texto_pagina for frase in ["escuchar aquí", "visitar web", "sitio web oficial"]):
+            return None
+
+        # 3. Extraer y validar stream propio
         urls_limpias = extraer_candidatos_ordenados(soup, r.text)
-
         for stream_url in urls_limpias:
             url_activa = verificar_stream(stream_url)
             if url_activa:
@@ -174,6 +182,8 @@ def main():
 
     print("2. Extrayendo y verificando streams en paralelo...")
     resultados = []
+    streams_usados = set()
+
     with ThreadPoolExecutor(max_workers=12) as executor:
         futuros = {
             executor.submit(procesar_emisora, url, region): url
@@ -182,6 +192,11 @@ def main():
         for futuro in as_completed(futuros):
             data = futuro.result()
             if data:
+                # Evitar que un mismo stream de respaldo se asigne a múltiples radios
+                if data["stream"] in streams_usados:
+                    print(f"   [OMITIDA - STREAM DUPLICADO] {data['titulo']}")
+                    continue
+                streams_usados.add(data["stream"])
                 resultados.append(data)
                 print(f"   [OK] [{data['region']}] {data['titulo']} -> {data['stream']}")
 
