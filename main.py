@@ -1,6 +1,7 @@
 import html
 import re
 import time
+from urllib.parse import urlparse, parse_qs, urlencode, urlunparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import requests
 from requests.adapters import HTTPAdapter
@@ -26,13 +27,11 @@ CLAVES_PROVINCIA = {
     "Pichincha": ("pichincha", "quito", "cayambe", "sangolquí", "sangolqui", "rumiñahui", "ruminahui", "mejía", "mejia", "machachi", "pedro moncayo", "tabacundo", "puerto quito", "san miguel de los bancos"),
 }
 
-# Claves exactas donde Next.js guarda el enlace de audio de la emisora en emisoras.ec
 JSON_STREAM_KEY_REGEX = re.compile(
     r'"(?:streamUrl|stream_url|audioUrl|audio_url|stream)"\s*:\s*"(https?://[^"]+)"',
     re.IGNORECASE
 )
 
-# Regex de respaldo ampliado (incluye listen.mixlr.com, puertos, extensiones y rutas de streaming)
 FALLBACK_STREAM_REGEX = re.compile(
     r'https?://[^\s"\'<>\\]+?(?:'
     r':\d{2,5}(?:/[^\s"\'<>\\]*)?|'
@@ -49,12 +48,28 @@ EXCLUDED_DOMAINS = (
     ".png", ".jpg", ".svg", ".webp"
 )
 
-# Sesión HTTP reutilizable para acelerar las consultas a emisoras.ec
+# Parámetros de sesión temporales que caducan rápido (Zeno, Surfernetwork, Cloudflare, etc.)
+PARAMS_TEMPORALES = {"zt", "token", "jwt", "expires", "exp", "sig", "hdnea"}
+
 session = requests.Session()
 session.headers.update(HEADERS)
 adapter = HTTPAdapter(pool_connections=25, pool_maxsize=25)
 session.mount("https://", adapter)
 session.mount("http://", adapter)
+
+
+def limpiar_url_temporal(url):
+    """Elimina tokens JWT/temporales (?zt=...) si ya venían pegados en la URL."""
+    try:
+        parsed = urlparse(url)
+        if not parsed.query:
+            return url
+        qs = parse_qs(parsed.query, keep_blank_values=True)
+        qs_limpio = {k: v for k, v in qs.items() if k.lower() not in PARAMS_TEMPORALES}
+        nueva_query = urlencode(qs_limpio, doseq=True)
+        return urlunparse(parsed._replace(query=nueva_query))
+    except Exception:
+        return url
 
 
 def obtener_todas_las_emisoras_sitemap():
@@ -102,19 +117,55 @@ def detectar_provincia(soup):
 
 
 def verificar_stream(url):
-    """Valida HTTP, HLS, Mixlr, SonicPanel SSL y Shoutcast ICY 200 OK."""
+    """
+    Comprueba que la señal realmente devuelva audio o playlist HLS válida.
+    Si está caída, vacía o devuelve HTML de error, retorna None para descartarla.
+    Siempre devuelve la URL original estable (sin tokens temporales ?zt= de redirecciones).
+    """
+    url_limpia = limpiar_url_temporal(url)
     try:
-        with requests.get(url, headers=HEADERS, stream=True, timeout=6, allow_redirects=True, verify=False) as r:
-            if r.status_code in (200, 206):
-                content_type = r.headers.get("Content-Type", "").lower()
-                if not content_type or any(t in content_type for t in ["audio", "mpegurl", "octet-stream", "ogg", "aac", "mp3", "text/plain"]):
-                    chunk = next(r.iter_content(chunk_size=128), None)
-                    if chunk:
-                        # Conservar la URL original si la redirección apunta a un token temporal
-                        return url if "mixlr.com" in url.lower() else r.url
+        with requests.get(url_limpia, headers=HEADERS, stream=True, timeout=7, allow_redirects=True, verify=False) as r:
+            if r.status_code not in (200, 206):
+                return None
+
+            content_type = r.headers.get("Content-Type", "").lower()
+
+            # Rechazar de inmediato páginas HTML o respuestas JSON con código 200
+            if any(bad in content_type for bad in ["text/html", "application/json", "application/xml"]):
+                return None
+
+            es_hls = ".m3u8" in url_limpia.lower() or ".m3u8" in r.url.lower() or "mpegurl" in content_type
+
+            # Leer contenido real para confirmar que la señal no está vacía
+            chunk = b""
+            for parte in r.iter_content(chunk_size=512):
+                if parte:
+                    chunk += parte
+                if len(chunk) >= 512:
+                    break
+
+            if not chunk:
+                return None
+
+            # Validar que una lista HLS realmente empiece con #EXTM3U
+            if es_hls:
+                inicio_txt = chunk.decode("utf-8", errors="ignore").lstrip()
+                if "#EXTM3U" not in inicio_txt:
+                    return None
+            else:
+                # Para streams directos, exigir un mínimo de bytes de audio y que no sea HTML oculto
+                if len(chunk) < 128:
+                    return None
+                inicio_lower = chunk[:100].lstrip().lower()
+                if inicio_lower.startswith((b"<!doctype", b"<html", b"<head", b"{")):
+                    return None
+
+            # Devolver siempre la URL original estable (evita guardar ?zt= de surfernetwork/zeno)
+            return url_limpia
+
     except requests.exceptions.ConnectionError as e:
         if "icy 200 ok" in str(e).lower():
-            return url
+            return url_limpia
     except Exception:
         pass
     return None
@@ -124,7 +175,6 @@ def extraer_streams_emisora(titulo, soup, raw_html):
     """Extrae el stream propio de la emisora sin caer en el bloque global de populares."""
     candidatos = []
 
-    # 1. Etiquetas HTML directas del reproductor
     for el in soup.find_all(attrs={"data-stream": True}):
         candidatos.append(el["data-stream"])
     for el in soup.find_all(attrs={"data-url": True}):
@@ -133,7 +183,6 @@ def extraer_streams_emisora(titulo, soup, raw_html):
         if tag.get("src"):
             candidatos.append(tag["src"])
 
-    # 2. Desescapar JSON de Next.js (\" -> " y \/ -> /)
     texto_limpio = (
         html.unescape(raw_html)
         .replace('\\"', '"')
@@ -141,16 +190,12 @@ def extraer_streams_emisora(titulo, soup, raw_html):
         .replace("\\u002F", "/")
     )
 
-    # Cortar antes de los arreglos globales de otras radios en el pie de página
     for marcador in ['"popularStations"', '"similarStations"', '"relatedStations"', '"topStations"']:
         idx = texto_limpio.find(marcador)
         if idx != -1:
             texto_limpio = texto_limpio[:idx]
 
-    # 3. Buscar primero por clave JSON explícita ("streamUrl": "...")
     candidatos.extend(JSON_STREAM_KEY_REGEX.findall(texto_limpio))
-
-    # 4. Respaldo con regex ampliado (incluye listen.mixlr.com)
     candidatos.extend(FALLBACK_STREAM_REGEX.findall(texto_limpio))
 
     vistos = set()
@@ -158,12 +203,11 @@ def extraer_streams_emisora(titulo, soup, raw_html):
     es_la_otra = "otra" in titulo.lower()
 
     for c in candidatos:
-        c_clean = c.strip().rstrip(".,;)")
+        c_clean = limpiar_url_temporal(c.strip().rstrip(".,;)"))
         if not c_clean.startswith("http") or c_clean in vistos:
             continue
         if any(ex in c_clean.lower() for ex in EXCLUDED_DOMAINS):
             continue
-        # Bloquear cualquier puerto de laotrafm.makrodigital.com (:9580, :9590, etc.) en otras radios
         if "laotrafm.makrodigital.com" in c_clean.lower() and not es_la_otra:
             continue
 
@@ -213,6 +257,7 @@ def procesar_emisora(url_pagina):
                     "stream": url_activa,
                     "provincia": provincia
                 }
+        print(f"   [DESCARTADA - SIN SEÑAL] [{provincia}] {titulo}")
     except Exception:
         pass
     return None
@@ -265,4 +310,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-    
