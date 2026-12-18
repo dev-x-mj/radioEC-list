@@ -171,10 +171,17 @@ def verificar_stream(url):
     return None
 
 
+STREAMS_POPULARES_BLOQUEADOS = {
+    "laotrafm.makrodigital.com": ("otra",),
+    "streamingecuador.net:8035": ("nueva única", "nueva unica"),
+}
+
 def extraer_streams_emisora(titulo, soup, raw_html):
-    """Extrae el stream propio de la emisora sin caer en el bloque global de populares."""
+    """Extrae el stream propio de la emisora evitando los enlaces globales del pie de página."""
+    titulo_lower = titulo.lower()
     candidatos = []
 
+    # 1. Etiquetas HTML directas del reproductor
     for el in soup.find_all(attrs={"data-stream": True}):
         candidatos.append(el["data-stream"])
     for el in soup.find_all(attrs={"data-url": True}):
@@ -183,6 +190,7 @@ def extraer_streams_emisora(titulo, soup, raw_html):
         if tag.get("src"):
             candidatos.append(tag["src"])
 
+    # 2. Desescapar JSON de Next.js (\" -> " y \/ -> /)
     texto_limpio = (
         html.unescape(raw_html)
         .replace('\\"', '"')
@@ -195,12 +203,15 @@ def extraer_streams_emisora(titulo, soup, raw_html):
         if idx != -1:
             texto_limpio = texto_limpio[:idx]
 
-    candidatos.extend(JSON_STREAM_KEY_REGEX.findall(texto_limpio))
-    candidatos.extend(FALLBACK_STREAM_REGEX.findall(texto_limpio))
+    # 3. Prioridad estricta: si hay claves JSON de stream, NO caer al regex general
+    json_matches = JSON_STREAM_KEY_REGEX.findall(texto_limpio)
+    if json_matches:
+        candidatos.extend(json_matches)
+    else:
+        candidatos.extend(FALLBACK_STREAM_REGEX.findall(texto_limpio))
 
     vistos = set()
     urls_limpias = []
-    es_la_otra = "otra" in titulo.lower()
 
     for c in candidatos:
         c_clean = limpiar_url_temporal(c.strip().rstrip(".,;)"))
@@ -208,14 +219,20 @@ def extraer_streams_emisora(titulo, soup, raw_html):
             continue
         if any(ex in c_clean.lower() for ex in EXCLUDED_DOMAINS):
             continue
-        if "laotrafm.makrodigital.com" in c_clean.lower() and not es_la_otra:
+
+        # Evitar que streams del bloque global "POPULARES" se asignen a otras radios
+        es_popular_ajena = False
+        for dominio, palabras_validas in STREAMS_POPULARES_BLOQUEADOS.items():
+            if dominio in c_clean.lower() and not any(p in titulo_lower for p in palabras_validas):
+                es_popular_ajena = True
+                break
+        if es_popular_ajena:
             continue
 
         vistos.add(c_clean)
         urls_limpias.append(c_clean)
 
     return urls_limpias
-
 
 def procesar_emisora(url_pagina):
     try:
