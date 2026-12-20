@@ -36,9 +36,10 @@ JSON_STREAM_KEY_REGEX = re.compile(
 FALLBACK_STREAM_REGEX = re.compile(
     r'https?://[^\s"\'<>\\]+?(?:'
     r':\d{2,5}(?:/[^\s"\'<>\\]*)?|'
+    r'/\d{4,5}(?:/[^\s"\'<>\\]*)?|'
     r'\.(?:mp3|aac|m3u8|pls|ogg|opus)(?:\?[^\s"\'<>\\]*)?|'
-    r'/(?:stream|live|laradio|radio|listen|proxy|icecast|shoutcast|envivo|senal)[^\s"\'<>\\]*|'
-    r'(?:zeno\.fm|zenolive\.com|usuarios\.space|listen\.mixlr\.com|mixlr\.com|laut\.fm|radioking\.com|caster\.fm)/[^\s"\'<>\\]+'
+    r'/[^\s"\'<>\\]*(?:stream|live|laradio|radio|listen|proxy|icecast|shoutcast|envivo|senal)[^\s"\'<>\\]*|'
+    r'(?:zeno\.fm|zenolive\.com|surfernetwork\.com|radio\.cedia\.org\.ec|usuarios\.space|listen\.mixlr\.com|mixlr\.com|laut\.fm|radioking\.com|caster\.fm|mcvhost\.com|radiostreaming\.pro)/[^\s"\'<>\\]+'
     r')',
     re.IGNORECASE
 )
